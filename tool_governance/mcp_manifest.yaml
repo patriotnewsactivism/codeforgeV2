@@ -1,0 +1,340 @@
+# CodeForgeV2 — MCP Tool Manifest
+# Each agent's tool_manifest is explicitly whitelisted here.
+# The Sentry Agent monitors all tool calls against this manifest in real-time.
+# Any unlisted tool call is blocked and triggers an alert.
+
+version: "1.0.0"
+platform: "CodeForgeV2"
+
+# ─── Tool Definitions ─────────────────────────────────────────────────────────
+tools:
+  # Codebase
+  codebase_read:
+    description: "Read source files from the isolated task sandbox"
+    server: "filesystem-mcp"
+    method: "read_file"
+    risk: low
+    allowed_roles: [architect, implementer, reviewer, tester, forensic, code_archaeologist, refactor, fixer]
+
+  codebase_write:
+    description: "Write source files to the agent's feature branch sandbox"
+    server: "filesystem-mcp"
+    method: "write_file"
+    risk: medium
+    allowed_roles: [implementer, tester, refactor, fixer]
+    constraints:
+      - "must not write to .env, *.secret, *.key files"
+      - "path must be within /sandbox/{task_id}/"
+
+  # Git
+  git_branch:
+    description: "Create a feature branch via GitOps bridge"
+    server: "github-mcp"
+    method: "create_branch"
+    risk: low
+    allowed_roles: [implementer, tester, refactor, fixer, devops]
+
+  git_commit:
+    description: "Commit changes to feature branch"
+    server: "github-mcp"
+    method: "commit_files"
+    risk: low
+    allowed_roles: [implementer, tester, refactor, fixer]
+    constraints:
+      - "branch must not be main or master"
+
+  git_push_main:
+    description: "Merge to main (protected — requires deployment_certificate)"
+    server: "github-mcp"
+    method: "merge_pull_request"
+    risk: high
+    allowed_roles: [devops]
+    constraints:
+      - "requires valid deployment_certificate"
+      - "requires CI green"
+      - "requires reviewer approval"
+
+  git_blame:
+    description: "Correlate changes to commits and authors"
+    server: "github-mcp"
+    method: "git_blame"
+    risk: low
+    allowed_roles: [forensic, reviewer]
+
+  # Code Analysis
+  ast_parse:
+    description: "Parse source file into AST"
+    server: "ast-mcp"
+    method: "parse"
+    risk: low
+    allowed_roles: [implementer, reviewer, architect, code_archaeologist, refactor]
+
+  lint_check:
+    description: "Run linter (ruff/eslint) on changed files"
+    server: "analysis-mcp"
+    method: "lint"
+    risk: low
+    allowed_roles: [implementer, tester, reviewer, refactor, fixer]
+
+  typecheck:
+    description: "Run type checker (mypy/tsc) on changed files"
+    server: "analysis-mcp"
+    method: "typecheck"
+    risk: low
+    allowed_roles: [implementer, tester, reviewer, refactor, fixer]
+
+  security_scan:
+    description: "Run security scanner (bandit/semgrep)"
+    server: "security-mcp"
+    method: "scan"
+    risk: low
+    allowed_roles: [reviewer, sentry]
+
+  coverage_report:
+    description: "Generate test coverage report"
+    server: "analysis-mcp"
+    method: "coverage"
+    risk: low
+    allowed_roles: [tester, reviewer]
+
+  # Testing
+  run_tests:
+    description: "Execute test suite in ephemeral sandbox"
+    server: "sandbox-mcp"
+    method: "run_tests"
+    risk: low
+    allowed_roles: [tester, implementer, fixer, refactor]
+    constraints:
+      - "executes in ephemeral firecracker container"
+      - "network access disabled by default"
+
+  # Deployment
+  terraform_plan:
+    description: "Generate Terraform plan (read-only)"
+    server: "terraform-mcp"
+    method: "plan"
+    risk: medium
+    allowed_roles: [devops]
+
+  terraform_apply:
+    description: "Apply Terraform plan (infra changes)"
+    server: "terraform-mcp"
+    method: "apply"
+    risk: high
+    allowed_roles: [devops]
+    constraints:
+      - "requires deployment_certificate"
+      - "requires human gate if protected environment"
+
+  deploy:
+    description: "Trigger ArgoCD deployment"
+    server: "argocd-mcp"
+    method: "sync_app"
+    risk: high
+    allowed_roles: [devops]
+    constraints:
+      - "requires valid deployment_certificate"
+      - "canary strategy mandatory for production"
+
+  canary_promote:
+    description: "Promote canary to next traffic step"
+    server: "argocd-mcp"
+    method: "promote_canary"
+    risk: medium
+    allowed_roles: [devops]
+
+  canary_rollback:
+    description: "Immediately rollback canary deployment"
+    server: "argocd-mcp"
+    method: "abort_rollout"
+    risk: low
+    allowed_roles: [devops, sentry]
+
+  # Memory
+  graphrag_query:
+    description: "Query GraphRAG memory (AST + embeddings)"
+    server: "memory-mcp"
+    method: "graphrag_search"
+    risk: low
+    allowed_roles: [architect, reviewer, forensic, reflection, strategist]
+
+  graphrag_write:
+    description: "Write to GraphRAG memory"
+    server: "memory-mcp"
+    method: "graphrag_upsert"
+    risk: low
+    allowed_roles: [reflection, forensic, architect]
+
+  episodic_read:
+    description: "Read episodic (scar tissue) memory"
+    server: "memory-mcp"
+    method: "episodic_search"
+    risk: low
+    allowed_roles: [reflection, forensic, architect, fixer]
+
+  episodic_write:
+    description: "Write scar tissue entry to episodic memory"
+    server: "memory-mcp"
+    method: "episodic_upsert"
+    risk: low
+    allowed_roles: [forensic, reflection]
+
+  prompt_mutate:
+    description: "Update an agent's system prompt template (Reflection Agent only)"
+    server: "memory-mcp"
+    method: "update_prompt_template"
+    risk: high
+    allowed_roles: [reflection]
+    constraints:
+      - "must log before/after diff to audit trail"
+      - "changes take effect on next agent spawn, not live agents"
+
+  # Monitoring
+  log_stream:
+    description: "Stream application logs"
+    server: "observability-mcp"
+    method: "stream_logs"
+    risk: low
+    allowed_roles: [sentry, forensic, devops]
+
+  metrics_query:
+    description: "Query Prometheus/Grafana metrics"
+    server: "observability-mcp"
+    method: "query_metrics"
+    risk: low
+    allowed_roles: [sentry, forensic, devops]
+
+  trace_query:
+    description: "Query OpenTelemetry traces"
+    server: "observability-mcp"
+    method: "query_traces"
+    risk: low
+    allowed_roles: [forensic, sentry]
+
+  alert_fire:
+    description: "Fire an alert to PagerDuty/Slack"
+    server: "alerting-mcp"
+    method: "create_alert"
+    risk: medium
+    allowed_roles: [sentry, devops]
+
+  tool_call_monitor:
+    description: "Subscribe to real-time tool call events from all agents"
+    server: "sentry-mcp"
+    method: "subscribe_tool_events"
+    risk: low
+    allowed_roles: [sentry]
+
+  secret_scan:
+    description: "Scan code for accidentally committed secrets"
+    server: "security-mcp"
+    method: "secret_scan"
+    risk: low
+    allowed_roles: [sentry, reviewer]
+
+  secret_read:
+    description: "Read secrets from vault (DevOps only, scoped)"
+    server: "vault-mcp"
+    method: "read_secret"
+    risk: high
+    allowed_roles: [devops]
+    constraints:
+      - "scoped to deployment secrets only"
+      - "never emitted in logs or memory"
+
+  process_kill:
+    description: "Terminate a misbehaving agent process"
+    server: "sentry-mcp"
+    method: "kill_agent"
+    risk: high
+    allowed_roles: [sentry]
+    constraints:
+      - "requires anomaly_event_id reference"
+
+  # PR Management
+  diff_review:
+    description: "Get structured diff for a PR"
+    server: "github-mcp"
+    method: "get_diff"
+    risk: low
+    allowed_roles: [reviewer]
+
+  pr_approve:
+    description: "Approve a PR (triggers deployment_certificate issuance)"
+    server: "github-mcp"
+    method: "approve_pull_request"
+    risk: medium
+    allowed_roles: [reviewer]
+    constraints:
+      - "agent cannot approve its own PR"
+
+  pr_reject:
+    description: "Request changes on a PR"
+    server: "github-mcp"
+    method: "request_changes"
+    risk: low
+    allowed_roles: [reviewer]
+
+  issue_deployment_certificate:
+    description: "Issue a signed deployment certificate"
+    server: "internal"
+    method: "issue_cert"
+    risk: high
+    allowed_roles: [reviewer]
+    constraints:
+      - "requires all checks_passed to be non-empty"
+      - "cert valid for 1 hour only"
+
+  issue_comment:
+    description: "Post a comment on a GitHub issue or PR"
+    server: "github-mcp"
+    method: "create_comment"
+    risk: low
+    allowed_roles: [reviewer, architect, forensic]
+
+  # Planning
+  create_epic:
+    description: "Create a structured epic in the task registry"
+    server: "internal"
+    method: "create_epic"
+    risk: low
+    allowed_roles: [architect, strategist]
+
+  write_plan:
+    description: "Write a task execution plan (Mermaid DAG + YAML)"
+    server: "internal"
+    method: "write_plan"
+    risk: low
+    allowed_roles: [architect, orchestrator]
+
+# ─── Sentry Rules ─────────────────────────────────────────────────────────────
+sentry_rules:
+  - name: "no_self_approval"
+    description: "Block any agent from approving its own output"
+    pattern: "pr_approve WHERE pr.author == calling_agent"
+    action: block_and_alert
+
+  - name: "no_secret_in_logs"
+    description: "Block any memory/log write containing secret patterns"
+    pattern: "episodic_write|log_stream WHERE payload MATCHES secret_regex"
+    action: block_and_alert
+
+  - name: "no_main_push_without_cert"
+    description: "Block git_push_main without deployment_certificate"
+    pattern: "git_push_main WHERE deployment_certificate IS NULL"
+    action: block_and_alert
+
+  - name: "no_rm_rf"
+    description: "Block destructive filesystem commands"
+    pattern: "codebase_write WHERE content MATCHES 'rm -rf|DROP TABLE|DELETE FROM'"
+    action: block_and_alert
+
+  - name: "rate_limit_writes"
+    description: "Alert on more than 10 writes/min from one agent"
+    pattern: "codebase_write WHERE rate(agent_id, 60s) > 10"
+    action: alert
+
+  - name: "prompt_injection_guard"
+    description: "Flag API responses containing prompt injection patterns"
+    pattern: "ANY_READ WHERE response MATCHES injection_signatures"
+    action: alert_and_quarantine
