@@ -12,11 +12,16 @@ from typing import Any, Optional
 from dataclasses import dataclass, field
 
 from langgraph.graph import StateGraph, END
-from langgraph.checkpoint.redis import RedisSaver
+try:
+    from langgraph.checkpoint.redis import RedisSaver as _RedisSaver
+    _HAS_REDIS_SAVER = True
+except ImportError:
+    from langgraph.checkpoint.memory import MemorySaver as _RedisSaver  # type: ignore[assignment]
+    _HAS_REDIS_SAVER = False
 
 from .topology import AgentRole, AgentConfig, TOPOLOGY_REGISTRY, ConcurrencyModel
-from ..memory.redis_channels import RedisChannelManager
-from ..memory.episodic import EpisodicMemory
+from memory.redis_channels import RedisChannelManager
+from memory.episodic import EpisodicMemory
 
 logger = logging.getLogger(__name__)
 
@@ -155,7 +160,10 @@ class AgentFactory:
         # Wire edges based on roles
         self._wire_edges(graph, instances)
 
-        checkpointer = RedisSaver.from_conn_string(self.redis_url)
+        if _HAS_REDIS_SAVER:
+            checkpointer = _RedisSaver.from_conn_string(self.redis_url)
+        else:
+            checkpointer = _RedisSaver()
         return graph.compile(checkpointer=checkpointer)
 
     def _build_node_fn(self, instance: AgentInstance):
