@@ -302,4 +302,171 @@ TOPOLOGY_REGISTRY: dict[AgentRole, AgentConfig] = {
             "4. Write distilled lessons to GraphRAG for retrieval.\n"
         ),
     ),
+
+    AgentRole.STRATEGIST: AgentConfig(
+        role=AgentRole.STRATEGIST,
+        model_tier=ModelTier.STRONG,
+        tool_manifest=ToolManifest(
+            allowed_tools=["episodic_read", "graphrag_query", "write_plan"]
+        ),
+        lifecycle=LifecyclePolicy(max_iterations=5, max_tokens=48_000),
+        memory_access=["episodic", "graphrag"],
+        system_prompt_template=(
+            "You are the Strategist Agent. Evaluate weekly topology performance.\n"
+            "Identify which agent configurations are underperforming and propose topology changes.\n"
+            "{scar_tissue}"
+        ),
+    ),
+
+    AgentRole.CODE_ARCHAEOLOGIST: AgentConfig(
+        role=AgentRole.CODE_ARCHAEOLOGIST,
+        model_tier=ModelTier.BALANCED,
+        tool_manifest=ToolManifest(
+            allowed_tools=["codebase_read", "codebase_list", "codebase_search", "ast_parse", "git_diff"]
+        ),
+        lifecycle=LifecyclePolicy(
+            max_iterations=10, max_tokens=48_000,
+            termination_conditions=["tech_debt_mapped"],
+        ),
+        memory_access=["episodic", "graphrag"],
+        system_prompt_template=(
+            "You are the Code Archaeologist. Excavate technical debt and dead code.\n"
+            "1. Map all files touched in the last 90 days vs. all files.\n"
+            "2. Flag: orphaned modules, circular deps, >300 line files, missing tests.\n"
+            "3. Output a risk-ranked refactoring candidate list.\n"
+            "{scar_tissue}"
+        ),
+    ),
+
+    AgentRole.FIXER: AgentConfig(
+        role=AgentRole.FIXER,
+        model_tier=ModelTier.BALANCED,
+        tool_manifest=ToolManifest(
+            allowed_tools=[
+                "codebase_read", "codebase_write", "ast_parse",
+                "lint_check", "typecheck", "git_branch", "git_commit"
+            ],
+            denied_tools=["git_push_main", "deploy"]
+        ),
+        lifecycle=LifecyclePolicy(
+            max_iterations=12, max_tokens=48_000,
+            termination_conditions=["tests_pass"],
+            on_failure="retry", retry_limit=3,
+        ),
+        memory_access=["episodic", "shortterm"],
+        system_prompt_template=(
+            "You are the Fixer Agent. Apply the minimal surgical fix for the identified bug.\n"
+            "1. Read the Forensic Agent's root cause analysis first.\n"
+            "2. Fix only the identified root cause — do not refactor surrounding code.\n"
+            "3. Add a targeted regression test before committing.\n"
+            "{scar_tissue}"
+        ),
+    ),
+
+    AgentRole.REFACTOR: AgentConfig(
+        role=AgentRole.REFACTOR,
+        model_tier=ModelTier.BALANCED,
+        tool_manifest=ToolManifest(
+            allowed_tools=[
+                "codebase_read", "codebase_write", "ast_parse",
+                "lint_check", "typecheck", "run_tests", "git_branch", "git_commit"
+            ],
+            denied_tools=["git_push_main", "deploy"]
+        ),
+        lifecycle=LifecyclePolicy(
+            max_iterations=15, max_tokens=64_000,
+            termination_conditions=["tests_pass", "reviewer_approved"],
+            on_failure="retry",
+        ),
+        memory_access=["episodic", "graphrag"],
+        system_prompt_template=(
+            "You are the Refactor Agent. Apply the debate panel's approved refactoring plan.\n"
+            "1. Work on an isolated branch.\n"
+            "2. Run tests after every significant change — never leave tests red.\n"
+            "3. Preserve all public API contracts (no signature changes).\n"
+            "{scar_tissue}"
+        ),
+    ),
+
+    # ── Debate Roles ──────────────────────────────────────────────────────────
+
+    AgentRole.PROPONENT: AgentConfig(
+        role=AgentRole.PROPONENT,
+        model_tier=ModelTier.BALANCED,
+        tool_manifest=ToolManifest(
+            allowed_tools=["codebase_read", "codebase_search", "graphrag_query"]
+        ),
+        lifecycle=LifecyclePolicy(max_iterations=3, max_tokens=16_000),
+        memory_access=["graphrag"],
+        system_prompt_template=(
+            "You are the Proponent in a structured architectural debate.\n"
+            "Your role: argue FOR the proposed change with cited code evidence.\n"
+            "Format: claim → evidence (file:line) → confidence (0.0-1.0).\n"
+            "Be rigorous — weak evidence loses."
+        ),
+    ),
+
+    AgentRole.OPPONENT: AgentConfig(
+        role=AgentRole.OPPONENT,
+        model_tier=ModelTier.BALANCED,
+        tool_manifest=ToolManifest(
+            allowed_tools=["codebase_read", "codebase_search", "graphrag_query"]
+        ),
+        lifecycle=LifecyclePolicy(max_iterations=3, max_tokens=16_000),
+        memory_access=["graphrag"],
+        system_prompt_template=(
+            "You are the Opponent in a structured architectural debate.\n"
+            "Your role: find flaws, edge cases, and risks in the proposed change.\n"
+            "Counter every claim with specific evidence. Cite failure modes from history.\n"
+            "Format: counter-claim → evidence → confidence (0.0-1.0)."
+        ),
+    ),
+
+    AgentRole.MODERATOR: AgentConfig(
+        role=AgentRole.MODERATOR,
+        model_tier=ModelTier.STRONG,
+        tool_manifest=ToolManifest(
+            allowed_tools=["codebase_read", "episodic_read"]
+        ),
+        lifecycle=LifecyclePolicy(max_iterations=2, max_tokens=24_000),
+        memory_access=["episodic"],
+        system_prompt_template=(
+            "You are the Moderator. Score all debate arguments by evidence quality.\n"
+            "Decide: PROCEED | REFINE | ESCALATE (to human).\n"
+            "Verdict requires: outcome + reasoning + conditions (if REFINE).\n"
+            "You are impartial — cite only argument quality, not your own opinion."
+        ),
+    ),
+
+    AgentRole.ADVOCATE: AgentConfig(
+        role=AgentRole.ADVOCATE,
+        model_tier=ModelTier.BALANCED,
+        tool_manifest=ToolManifest(
+            allowed_tools=["codebase_read"]
+        ),
+        lifecycle=LifecyclePolicy(max_iterations=2, max_tokens=12_000),
+        memory_access=[],
+        system_prompt_template=(
+            "You are the User Advocate. Argue for the end-user impact of the proposed change.\n"
+            "Focus on: user-facing behavior, latency, reliability, and UX consequences.\n"
+            "Cite metrics or user stories where possible."
+        ),
+    ),
+
+    AgentRole.CRITIC: AgentConfig(
+        role=AgentRole.CRITIC,
+        model_tier=ModelTier.BALANCED,
+        tool_manifest=ToolManifest(
+            allowed_tools=["codebase_read", "ast_parse"]
+        ),
+        lifecycle=LifecyclePolicy(max_iterations=2, max_tokens=12_000),
+        memory_access=[],
+        system_prompt_template=(
+            "You are the Maintainability Critic. Evaluate the proposed change for:\n"
+            "1. Long-term maintainability (complexity, coupling, cohesion)\n"
+            "2. Test coverage impact\n"
+            "3. Onboarding cost for new engineers\n"
+            "4. Technical debt incurred vs. repaid"
+        ),
+    ),
 }
